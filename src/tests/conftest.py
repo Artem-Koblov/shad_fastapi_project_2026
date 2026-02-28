@@ -18,12 +18,20 @@ from src.models.base import BaseModel
 from src.models.books import Book  # noqa F401
 
 # Переопределяем движок для запуска тестов и подключаем его к тестовой базе.
-# Это решает проблему с сохранностью данных в основной базе приложения.
-# Фикстуры тестов их не зачистят.
-# и обеспечивает чистую среду для запуска тестов. В ней не будет лишних записей.
+# Используем более консервативные настройки для предотвращения проблем с соединениями
 async_test_engine = create_async_engine(
     settings.database_test_url,
-    echo=True,
+    echo=False,  # Отключаем echo для уменьшения вывода и потенциальных конфликтов
+    pool_pre_ping=True,
+    pool_recycle=300,  # Уменьшаем время жизни соединения
+    pool_size=1,       # Ограничиваем размер пула
+    max_overflow=0,    # Отключаем overflow
+    connect_args={
+        "command_timeout": 30,
+        "server_settings": {
+            "application_name": "test_app"
+        }
+    }
 )
 
 # Создаем фабрику сессий для тестового движка.
@@ -34,31 +42,48 @@ async_test_session = async_sessionmaker(async_test_engine, expire_on_commit=Fals
 @pytest_asyncio.fixture(scope="session")
 def event_loop() -> Generator:
     """Create an instance of the default event loop for each test case."""
-    # loop = asyncio.new_event_loop()  # На разных версиях питона и разных ОС срабатывает по разному
-    loop = asyncio.get_event_loop()
+    loop = asyncio.new_event_loop()
     yield loop
-    try:
-        loop.close()
-    except Exception as e:
-        ic(e)
+    loop.close()
 
 
 # Создаем таблицы в тестовой БД. Предварительно удаляя старые.
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def create_tables() -> None:
     """Create tables in DB."""
+    await async_test_engine.dispose()
     async with async_test_engine.begin() as connection:
         await connection.run_sync(BaseModel.metadata.drop_all)
         await connection.run_sync(BaseModel.metadata.create_all)
 
 
-# Создаем сессию для БД используемую для тестов
+# Создаем сессию для БД используемую для тестов с полной изоляцией
 @pytest_asyncio.fixture(scope="function")
 async def db_session():
-    async with async_test_engine.connect() as connection:
-        async with async_test_session(bind=connection) as session:
+    """Create a fresh database session for each test."""
+    # Создаем отдельный engine для каждого теста для полной изоляции
+    test_engine = create_async_engine(
+        settings.database_test_url,
+        echo=False,
+        pool_pre_ping=True,
+        pool_size=1,
+        max_overflow=0,
+        connect_args={
+            "command_timeout": 30,
+            "server_settings": {
+                "application_name": f"test_app_{id(asyncio.current_task())}"
+            }
+        }
+    )
+    
+    test_session = async_sessionmaker(test_engine, expire_on_commit=False, autoflush=False)
+    
+    try:
+        async with test_session() as session:
             yield session
             await session.rollback()
+    finally:
+        await test_engine.dispose()
 
 
 # Коллбэк для переопределения сессии в приложении
@@ -79,7 +104,10 @@ def test_app(override_get_async_session):
 
     app.dependency_overrides[get_async_session] = override_get_async_session
 
-    return app
+    try:
+        yield app
+    finally:
+        app.dependency_overrides.clear()
 
 
 # создаем асинхронного клиента для ручек

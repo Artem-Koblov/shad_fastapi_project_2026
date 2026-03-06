@@ -13,13 +13,13 @@ class BookService:
         self.session = session
 
     async def add_book(self, book: IncomingBook) -> Book:
-        # это - бизнес логика. Обрабатываем данные, сохраняем, преобразуем и т.д.
         new_book = Book(
             **{
                 "title": book.title,
                 "author": book.author,
                 "year": book.year,
                 "pages": book.pages,
+                "seller_id": book.seller_id,
             }
         )
 
@@ -39,9 +39,6 @@ class BookService:
             return False
 
     async def update_book(self, book_id: int, new_book_data: ReturnedBook) -> Book | None:
-        # book = fake_storage.get(book_id, None)
-        # if book:
-        # Оператор "морж", позволяющий одновременно и присвоить значение и проверить его. Заменяет то, что закомментировано выше.
         if updated_book := await self.session.get(Book, book_id):
             updated_book.title = new_book_data.title
             updated_book.author = new_book_data.author
@@ -74,7 +71,7 @@ class BookService:
         # Хотим видеть формат
         # books: [{"id": 1, "title": "blabla", ...., "year": 2023},{...}]
 
-        query = select(Book)  # SELECT * FROM boocs_table;
-        result = await self.session.execute(query)  # await session.execute(select(Book))
+        query = select(Book)
+        result = await self.session.execute(query)
 
         return result.scalars().all()

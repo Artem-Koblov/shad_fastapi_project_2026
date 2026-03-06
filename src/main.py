@@ -19,6 +19,7 @@ from icecream import ic
 
 from src.configurations.database import create_db_and_tables, global_init
 from src.routers import api_router
+from src.routers.v1.sellers import sellers_router
 
 
 @asynccontextmanager
@@ -28,11 +29,8 @@ async def lifespan(app: FastAPI):
     await create_db_and_tables()
     ic("App started!")
     yield
-    # some code on stop app
+    
 
-
-# Само приложение fastApi. именно оно запускается сервером и служит точкой входа
-# в нем можно указать разные параметры для сваггера и для эндпоинтов.
 app = FastAPI(
     title="Book Library App",
     description="Учебное приложение для MTS Shad",
@@ -42,11 +40,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.include_router(sellers_router)
 
-# Просто пример ручки и того, как ее можно исключить из схемы сваггера
 @app.get("/main", include_in_schema=False)
 async def main():
     return "Hello World!"
-
 
 app.include_router(api_router)
